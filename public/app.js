@@ -37,7 +37,7 @@ function render() {
   for (const battery of shelf) {
     const card = document.createElement('article'); card.className = 'battery card';
     const description = battery.description?.trim();
-    card.innerHTML = `<div><h2>${escapeHtml(battery.name)}</h2>${description ? `<p class="description">${escapeHtml(description)}</p>` : ''}<p class="date">${escapeHtml(formatTime(lastCharged(battery)))}</p></div><button class="charge" data-charge="${battery.id}">Charged</button>`; list.append(card);
+    card.innerHTML = `<div><h2>${escapeHtml(battery.name)}</h2>${description ? `<p class="description">${escapeHtml(description)}</p>` : ''}<p class="date">${escapeHtml(formatTime(lastCharged(battery)))}${battery.charge_count ? ` · ${battery.charge_count} ${battery.charge_count === 1 ? 'charge' : 'charges'}` : ''}</p></div><button class="charge" data-charge="${battery.id}">Charged</button>`; list.append(card);
   }
   // The manage screen is for renaming and deleting, so it stays alphabetical regardless of the shelf's sort.
   const rows = [...state.batteries].sort(byName).filter((battery) => matches(battery, state.search.manage));
@@ -48,7 +48,8 @@ function render() {
   }
 }
 function escapeHtml(value = '') { const el = document.createElement('span'); el.textContent = value; return el.innerHTML; }
-async function load() { try { const details = await api('/api/batteries'); state.batteries = details.map(({ battery, last_tracked_time }) => ({ ...battery, last_tracked_time })); render(); } catch (error) { notice(error.message, true); } }
+// Grocy's battery list has no charge count, so count the charge cycles (skipping undone ones) in one extra request.
+async function load() { try { const [details, cycles] = await Promise.all([api('/api/batteries'), api('/api/objects/battery_charge_cycles')]); const counts = {}; for (const cycle of cycles) if (!Number(cycle.undone)) counts[cycle.battery_id] = (counts[cycle.battery_id] || 0) + 1; state.batteries = details.map(({ battery, last_tracked_time }) => ({ ...battery, last_tracked_time, charge_count: counts[battery.id] || 0 })); render(); } catch (error) { notice(error.message, true); } }
 async function charge(id) { const button = document.querySelector(`[data-charge="${id}"]`); button.disabled = true; button.textContent = 'Saving…'; try { await api(`/api/batteries/${id}/charge`, { method: 'POST', body: JSON.stringify({ tracked_time: new Date().toISOString().slice(0, 19).replace('T', ' ') }) }); await load(); notice('Battery marked as charged.'); } catch (error) { notice(error.message, true); button.disabled = false; button.textContent = 'Charged'; } }
 function edit(id) { const battery = state.batteries.find((item) => String(item.id) === String(id)); state.editingId = id; $('#battery-name').value = battery.name; $('#battery-description').value = battery.description || ''; $('#form-title').textContent = `Edit ${battery.name}`; $('#cancel-edit').hidden = false; $('#battery-name').focus(); }
 function clearForm() { state.editingId = null; $('#battery-form').reset(); $('#form-title').textContent = 'Add a battery'; $('#cancel-edit').hidden = true; }
